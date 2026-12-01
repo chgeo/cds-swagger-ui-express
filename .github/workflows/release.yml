@@ -23,17 +23,27 @@ jobs:
         registry-url: https://registry.npmjs.org/
     - run: npm ci
     - run: npm test
-    - name: get-version
-      id: package-version
-      uses: martinbeentjes/npm-get-version-action@v1.3.1
-    - name: Parse changelog
-      id: parse-changelog
-      uses: schwma/parse-changelog-action@v1
-      with:
-        version: '${{ steps.package-version.outputs.current-version }}'
     - name: Create a GitHub release
-      uses: ncipollo/release-action@v1
-      with:
-        tag: 'v${{ steps.package-version.outputs.current-version }}'
-        body: '${{ steps.parse-changelog.outputs.body }}'
-    - run: npm publish --access public --provenance
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+      run: |
+        version=$(node -p "require('./package.json').version")
+        node <<'NODE'
+        const fs = require('node:fs');
+        const path = require('node:path');
+        const { version } = require('./package.json');
+        const lines = fs.readFileSync('CHANGELOG.md', 'utf8').split(/\r?\n/);
+        const start = lines.findIndex(line =>
+          line.match(/^## Version (\S+)/)?.[1] === version);
+        if (start === -1) {
+          throw new Error(`No changelog entry for version ${version}`);
+        }
+        const next = lines.findIndex((line, index) => index > start && /^## /.test(line));
+        const body = lines.slice(start + 1, next === -1 ? undefined : next).join('\n').trim();
+        fs.writeFileSync(path.join(process.env.RUNNER_TEMP, 'release-notes.md'), body);
+        NODE
+        gh release create "v$version" \
+          --target "$GITHUB_SHA" \
+          --notes-file "$RUNNER_TEMP/release-notes.md"
+    - run: npm publish --access public --provenance --dry
